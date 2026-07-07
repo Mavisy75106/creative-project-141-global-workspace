@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, touch-orientation=landscape">
+<title>Global Workspace — AI Cognition Visualizer</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { background: #0a0a0f; color: #e0e0e0; font-family: 'Courier New', monospace; overflow: hidden; user-select: none; -webkit-user-select: none; }
+#canvas { display: block; width: 100vw; height: 100vh; }
+#ui { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; display: flex; gap: 6px; }
+#ui button { background: rgba(15,15,30,0.85); border: 1px solid #333; color: #aaa; padding: 6px 14px; border-radius: 6px; cursor: pointer; font-size: 12px; font-family: inherit; transition: all 0.2s; }
+#ui button:hover { border-color: #6af; color: #6af; }
+#ui button.active { border-color: #6af; color: #6af; background: rgba(60,140,255,0.15); }
+#hud { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10; background: rgba(10,10,20,0.9); border: 1px solid #222; border-radius: 8px; padding: 10px 20px; font-size: 11px; max-width: 90vw; text-align: center; }
+#hud .title { color: #6af; font-size: 14px; margin-bottom: 4px; }
+#hud .desc { color: #777; font-size: 11px; line-height: 1.4; }
+#ticker { position: fixed; bottom: 80px; left: 50%; transform: translateX(-50%); z-index: 10; color: #555; font-size: 10px; font-family: monospace; text-align: center; width: 90vw; max-width: 600px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <button id="m0" class="active" onclick="switchMode(0)">Workspace Stage</button>
+  <button id="m1" onclick="switchMode(1)">Neural Arch</button>
+  <button id="m2" onclick="switchMode(2)">Human vs AI</button>
+  <button id="m3" onclick="switchMode(3)">Attention Map</button>
+</div>
+<div id="hud">
+  <div class="title">Global Workspace Theory — AI Cognition Visualizer</div>
+  <div class="desc">Anthropic's GWT applied to LLM internals: competing information modules vie for the central workspace, winner broadcasts to all regions</div>
+</div>
+<div id="ticker">Initializing workspace...</div>
+<canvas id="canvas"></canvas>
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const hud = document.getElementById('hud');
+const ticker = document.getElementById('ticker');
+let W, H, cx, cy, mode = 0, t = 0, particles = [], broadcastRings = [], attentionHeat = [];
+const MODULES = [
+  { label: 'Language', color: '#ff6b6b', angle: 0 },
+  { label: 'Vision', color: '#ffd93d', angle: Math.PI * 0.4 },
+  { label: 'Memory', color: '#6bcb77', angle: Math.PI * 0.8 },
+  { label: 'Reasoning', color: '#4d96ff', angle: Math.PI * 1.2 },
+  { label: 'Planning', color: '#c06cff', angle: Math.PI * 1.6 },
+  { label: 'Tool Use', color: '#ff9f43', angle: Math.PI * 0.2 },
+  { label: 'Self-Aware', color: '#00d2d3', angle: Math.PI * 0.6 },
+  { label: 'Emotion', color: '#ff6348', angle: Math.PI * 1.0 }
+];
+const TASKS = [
+  'Math word problem: "If a train leaves..."',
+  'Creative writing: "The old lighthouse keeper..."',
+  'Visual reasoning: "Compare these two images..."',
+  'Code generation: "Write a function to..."',
+  'Summarization: "Summarize the following..."',
+  'Question answering: "What is the capital of..."',
+  'Analogical reasoning: "A is to B as C is to..."',
+  'Instruction following: "Write a poem about..."',
+  'Multi-step reasoning with tool use',
+  'Cross-modal: describe the image in detail'
+];
+const SEED = 42;
+let rng = SEED;
+function seeded() { rng = (rng * 16807 + 0) % 2147483647; return (rng - 1) / 2147483646; }
+function seededRange(a, b) { return a + seeded() * (b - a); }
+function seededInt(a, b) { return Math.floor(seededRange(a, b + 1)); }
+let currentTask = TASKS[0];
+let competitionWinner = null;
+let competitionPhase = 'competing';
+let broadcastTimer = 0;
+let intensity = 0;
+let broadcastPulse = 0;
+
+function resize() {
+  W = canvas.width = window.innerWidth;
+  H = canvas.height = window.innerHeight;
+  cx = W / 2;
+  cy = H / 2;
+}
+window.addEventListener('resize', resize);
+resize();
+
+function switchMode(m) {
+  mode = m;
+  for (let i = 0; i < 4; i++) {
+    document.getElementById('m' + i).classList.toggle('active', i === m);
+  }
+  const descs = [
+    'Information particles flow from specialized modules toward the central workspace. Watch them compete — only the strongest signal gets broadcast.',
+    'Force-directed graph showing how LLM layers and attention heads connect. Green = GWT global routing, Red = local attention only.',
+    'Compare human brain regions with AI cognitive modules. Map how GWT operates in biological and artificial systems.',
+    'Attention heatmap shows what information gets broadcast at each reasoning step. Brighter = more workspace activation.'
+  ];
+  hud.querySelector('.desc').textContent = descs[m];
+  ticker.textContent = 'Task: ' + TASKS[seededInt(0, TASKS.length - 1)];
+}
+
+// Particle system
+function spawnParticle() {
+  const mod = MODULES[seededInt(0, MODULES.length - 1)];
+  const angle = mod.angle + (seeded() - 0.5) * 0.5;
+  const r = Math.min(W, H) * 0.35;
+  const startX = cx + Math.cos(angle) * r;
+  const startY = cy + Math.sin(angle) * r;
+  particles.push({
+    x: startX, y: startY,
+    vx: (cx - startX) * seededRange(0.0003, 0.001),
+    vy: (cy - startY) * seededRange(0.0003, 0.001),
+    color: mod.color,
+    module: mod.label,
+    strength: seededRange(0.3, 1.0),
+    size: seededRange(2, 5),
+    alive: true,
+    trail: []
+  });
+}
+
+function broadcastRing() {
+  broadcastRings.push({ radius: 0, maxRadius: Math.min(W, H) * 0.4, alpha: 1, color: competitionWinner || '#6af' });
+  broadcastPulse = 1;
+}
+
+function initHeatmap() {
+  attentionHeat = [];
+  const gridSize = 20;
+  for (let y = 0; y < gridSize; y++) {
+    for (let x = 0; x < gridSize; x++) {
+      attentionHeat.push({
+        x: (x / gridSize), y: (y / gridSize),
+        intensity: 0, targetIntensity: 0
+      });
+    }
+  }
+}
+initHeatmap();
+
+// Animation
+function animate() {
+  t++;
+  ctx.fillStyle = '#0a0a0f';
+  ctx.fillRect(0, 0, W, H);
+
+  // Grid background
+  ctx.strokeStyle = 'rgba(30,30,50,0.3)';
+  ctx.lineWidth = 0.5;
+  const gridSize = 40;
+  for (let x = 0; x < W; x += gridSize) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+  }
+  for (let y = 0; y < H; y += gridSize) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+
+  switch (mode) {
+    case 0: drawWorkspaceStage(); break;
+    case 1: drawNeuralArch(); break;
+    case 2: drawHumanVsAI(); break;
+    case 3: drawAttentionMap(); break;
+  }
+  requestAnimationFrame(animate);
+}
+
+function drawWorkspaceStage() {
+  // Central workspace glow
+  const glowR = Math.min(W, H) * 0.12;
+  const pulse = Math.sin(t * 0.02) * 0.15 + 0.85;
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, glowR * pulse);
+  grad.addColorStop(0, 'rgba(100,170,255,0.25)');
+  grad.addColorStop(0.5, 'rgba(100,170,255,0.08)');
+  grad.addColorStop(1, 'rgba(100,170,255,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, glowR * pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Central workspace ring
+  ctx.strokeStyle = `rgba(100,170,255,${0.4 + Math.sin(t * 0.03) * 0.2})`;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, glowR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Inner ring
+  ctx.strokeStyle = 'rgba(100,170,255,0.2)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, glowR * 0.6, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Spawn particles
+  if (t % 8 === 0 && particles.length < 30) spawnParticle();
+
+  // Update competition
+  if (competitionPhase === 'competing') {
+    intensity = Math.min(1, intensity + 0.005);
+    broadcastRings = [];
+    if (t % 180 === 0 && particles.length > 5) {
+      // Determine winner
+      const sorted = [...particles].sort((a, b) => b.strength - a.strength);
+      competitionWinner = sorted[0];
+      competitionPhase = 'broadcast';
+      broadcastTimer = 120;
+      ticker.textContent = '🏆 Broadcast: ' + competitionWinner.module + ' module wins — ' + currentTask;
+    }
+  } else if (competitionPhase === 'broadcast') {
+    broadcastTimer--;
+    if (broadcastTimer === 60) broadcastRing();
+    if (broadcastTimer <= 0) {
+      competitionPhase = 'competing';
+      intensity = 0;
+      competitionWinner = null;
+      particles = [];
+      currentTask = TASKS[seededInt(0, TASKS.length - 1)];
+      ticker.textContent = '🔄 New task: ' + currentTask;
+    }
+  }
+
+  // Draw broadcast rings
+  broadcastRings = broadcastRings.filter(ring => {
+    ring.radius += 3;
+    ring.alpha -= 0.012;
+    if (ring.alpha <= 0) return false;
+    ctx.strokeStyle = ring.color + Math.floor(ring.alpha * 255).toString(16).padStart(2, '0');
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring.radius, 0, Math.PI * 2);
+    ctx.stroke();
+    return true;
+  });
+
+  // Draw module nodes
+  const moduleR = Math.min(W, H) * 0.35;
+  MODULES.forEach((mod, i) => {
+    const angle = mod.angle + t * 0.0005 + i * 0.01;
+    const mx = cx + Math.cos(angle) * moduleR;
+    const my = cy + Math.sin(angle) * moduleR;
+
+    // Module glow
+    const mg = ctx.createRadialGradient(mx, my, 0, mx, my, 25);
+    mg.addColorStop(0, mod.color + '40');
+    mg.addColorStop(1, mod.color + '00');
+    ctx.fillStyle = mg;
+    ctx.beginPath();
+    ctx.arc(mx, my, 25, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Module circle
+    ctx.fillStyle = '#0a0a1a';
+    ctx.strokeStyle = mod.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(mx, my, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Module label
+    ctx.fillStyle = mod.color;
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(mod.label, mx, my + 28);
+
+    // Connection line to center
+    ctx.strokeStyle = mod.color + '15';
+    ctx.lineWidth = 0.5;
+    ctx.beginPath();
+    ctx.moveTo(mx, my);
+    ctx.lineTo(cx, cy);
+    ctx.stroke();
+  });
+
+  // Competition intensity meter
+  if (intensity > 0) {
+    const meterX = cx - 80;
+    const meterY = H - 70;
+    const meterW = 160;
+    const meterH = 8;
+    ctx.fillStyle = 'rgba(20,20,40,0.8)';
+    ctx.fillRect(meterX, meterY, meterW, meterH);
+    ctx.fillStyle = intensity > 0.7 ? '#ff6b6b' : intensity > 0.3 ? '#ffd93d' : '#6bcb77';
+    ctx.fillRect(meterX, meterY, meterW * intensity, meterH);
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 0.5;
+    ctx.strokeRect(meterX, meterY, meterW, meterH);
+    ctx.fillStyle = '#777';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'left';
+    ctx.fillText('COMPETITION INTENSITY', meterX, meterY - 4);
+  }
+
+  // Draw particles
+  particles = particles.filter(p => {
+    p.trail.push({ x: p.x, y: p.y });
+    if (p.trail.length > 8) p.trail.shift();
+
+    // Draw trail
+    p.trail.forEach((tp, i) => {
+      const a = (i / p.trail.length) * 0.4;
+      ctx.fillStyle = p.color + Math.floor(a * 255).toString(16).padStart(2, '0');
+      ctx.beginPath();
+      ctx.arc(tp.x, tp.y, p.size * 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Move toward center
+    const dx = cx - p.x;
+    const dy = cy - p.y;
+    const dist = Math.sqrt(dx * dx + dy * dy);
+    if (dist < 20) {
+      p.alive = false;
+      return false;
+    }
+    p.x += p.vx;
+    p.y += p.vy;
+
+    // Draw particle
+    ctx.fillStyle = p.color;
+    ctx.shadowColor = p.color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size * p.strength, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    return p.alive;
+  });
+
+  // Center label
+  ctx.fillStyle = '#6af';
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('GLOBAL WORKSPACE', cx, cy + 4);
+  ctx.fillStyle = '#555';
+  ctx.font = '9px monospace';
+  ctx.fillText('Central Consciousness Stage', cx, cy + 18);
+}
+
+function drawNeuralArch() {
+  // Force-directed graph
+  const layers = [
+    { name: 'Input Embedding', nodes: 4 },
+    { name: 'Attention L1-4', nodes: 6 },
+    { name: 'Attention L5-8', nodes: 6 },
+    { name: 'Feed Forward', nodes: 5 },
+    { name: 'Output Head', nodes: 3 },
+    { name: 'GWT Broadcast', nodes: 2 }
+  ];
+  const layerSpacing = W / (layers.length + 1);
+  const nodes = [];
+
+  layers.forEach((layer, li) => {
+    const lx = layerSpacing * (li + 1);
+    for (let ni = 0; ni < layer.nodes; ni++) {
+      const ny = cy + (ni - (layer.nodes - 1) / 2) * 40;
+      nodes.push({ x: lx, y: ny, layer: li, label: layer.name, id: nodes.length, color: li < 4 ? '#4d96ff' : li === 4 ? '#c06cff' : '#6af' });
+    }
+  });
+
+  // Draw connections
+  for (let i = 0; i < nodes.length; i++) {
+    for (let j = i + 1; j < nodes.length; j++) {
+      if (nodes[j].layer === nodes[i].layer + 1) {
+        const isGWT = nodes[j].layer === 5;
+        ctx.strokeStyle = isGWT ? 'rgba(100,170,255,0.15)' : 'rgba(200,100,100,0.08)';
+        ctx.lineWidth = isGWT ? 1.5 : 0.5;
+        if (isGWT) {
+          ctx.setLineDash([4, 4]);
+        }
+        ctx.beginPath();
+        ctx.moveTo(nodes[i].x, nodes[i].y);
+        ctx.lineTo(nodes[j].x, nodes[j].y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // Animate token particles through graph
+  if (t % 3 === 0) {
+    const startNode = nodes[seededInt(0, 3)];
+    const path = [startNode];
+    let current = startNode;
+    for (let step = 0; step < 5; step++) {
+      const next = nodes.filter(n => n.layer === current.layer + 1);
+      if (next.length === 0) break;
+      current = next[seededInt(0, next.length - 1)];
+      path.push(current);
+    }
+    path.forEach((n, i) => {
+      setTimeout(() => {
+        ctx.fillStyle = '#fff';
+        ctx.shadowColor = '#fff';
+        ctx.shadowBlur = 12;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }, i * 80);
+    });
+  }
+
+  // Draw nodes
+  nodes.forEach(node => {
+    ctx.fillStyle = '#0a0a1a';
+    ctx.strokeStyle = node.color + '60';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(node.x, node.y, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (node.layer === 5) {
+      ctx.fillStyle = '#6af';
+      ctx.font = 'bold 8px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('GWT', node.x, node.y + 3);
+    }
+  });
+
+  // Layer labels
+  layers.forEach((layer, li) => {
+    const lx = layerSpacing * (li + 1);
+    ctx.fillStyle = '#444';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(layer.name, lx, 25);
+  });
+
+  // Legend
+  ctx.fillStyle = '#444';
+  ctx.font = '9px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('── Solid = Local Attention', 15, H - 60);
+  ctx.fillText('--- Dashed = GWT Global Routing', 15, H - 45);
+  ctx.fillStyle = '#6af';
+  ctx.fillText('GWT nodes broadcast to all layers', 15, H - 30);
+}
+
+function drawHumanVsAI() {
+  const halfW = W / 2;
+
+  // Divider
+  ctx.strokeStyle = '#222';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.moveTo(halfW, 0);
+  ctx.lineTo(halfW, H);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // LEFT: Human Brain
+  drawHumanBrain(halfW - halfW / 2, cy);
+
+  // RIGHT: AI Module
+  drawAIModules(halfW + halfW / 2, cy);
+
+  // Comparison arrows
+  drawComparisonArrows(halfW, cy);
+
+  // Labels
+  ctx.fillStyle = '#6af';
+  ctx.font = 'bold 12px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('HUMAN BRAIN (GWT)', halfW / 2, 30);
+  ctx.fillText('AI LANGUAGE MODEL (GWT)', halfW + halfW / 2, 30);
+}
+
+function drawHumanBrain(bx, by) {
+  const regions = [
+    { label: 'Prefrontal\n(Cognitive)', x: bx, y: by - 60, color: '#6bcb77', r: 35 },
+    { label: 'Visual\nCortex', x: bx - 50, y: by + 20, color: '#ffd93d', r: 30 },
+    { label: 'Hippocampus\n(Memory)', x: bx + 40, y: by - 20, color: '#4d96ff', r: 28 },
+    { label: 'Thalamus\n(Central Relay)', x: bx, y: by + 40, color: '#6af', r: 30 },
+    { label: 'Parietal\n(Integration)', x: bx - 30, y: by - 30, color: '#c06cff', r: 25 }
+  ];
+
+  regions.forEach(r => {
+    const pulse = Math.sin(t * 0.03 + r.x) * 3;
+    const grad = ctx.createRadialGradient(r.x, r.y, 0, r.x, r.y, r.r + pulse);
+    grad.addColorStop(0, r.color + '40');
+    grad.addColorStop(1, r.color + '00');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.r + pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0a0a1a';
+    ctx.strokeStyle = r.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Label
+    ctx.fillStyle = r.color;
+    ctx.font = '8px monospace';
+    ctx.textAlign = 'center';
+    const lines = r.label.split('\n');
+    lines.forEach((line, li) => {
+      ctx.fillText(line, r.x, r.y + li * 10 - lines.length * 4);
+    });
+  });
+
+  // Central thalamus glow
+  const tg = ctx.createRadialGradient(bx, by + 40, 0, bx, by + 40, 40);
+  tg.addColorStop(0, '#6af30');
+  tg.addColorStop(1, '#6af00');
+  ctx.fillStyle = tg;
+  ctx.beginPath();
+  ctx.arc(bx, by + 40, 40 + Math.sin(t * 0.05) * 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawAIModules(ax, ay) {
+  const aiModules = [
+    { label: 'LLM\nAttention', x: ax, y: ay - 60, color: '#ff6b6b', r: 35 },
+    { label: 'Vision\nEncoder', x: ax - 50, y: ay + 20, color: '#ffd93d', r: 30 },
+    { label: 'Context\nWindow', x: ax + 40, y: ay - 20, color: '#4d96ff', r: 28 },
+    { label: 'GWT\nWorkspace', x: ax, y: ay + 40, color: '#6af', r: 30 },
+    { label: 'Cross-Attention\n(Integration)', x: ax - 30, y: ay - 30, color: '#c06cff', r: 25 }
+  ];
+
+  aiModules.forEach(m => {
+    const pulse = Math.sin(t * 0.04 + m.x) * 3;
+    const grad = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, m.r + pulse);
+    grad.addColorStop(0, m.color + '40');
+    grad.addColorStop(1, m.color + '00');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r + pulse, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#0a0a1a';
+    ctx.strokeStyle = m.color;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(m.x, m.y, m.r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = m.color;
+    ctx.font = '8px monospace';
+    ctx.textAlign = 'center';
+    const lines = m.label.split('\n');
+    lines.forEach((line, li) => {
+      ctx.fillText(line, m.x, m.y + li * 10 - lines.length * 4);
+    });
+  });
+
+  // GWS workspace glow
+  const wg = ctx.createRadialGradient(ax, ay + 40, 0, ax, ay + 40, 40);
+  wg.addColorStop(0, '#6af30');
+  wg.addColorStop(1, '#6af00');
+  ctx.fillStyle = wg;
+  ctx.beginPath();
+  ctx.arc(ax, ay + 40, 40 + Math.sin(t * 0.05) * 5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawComparisonArrows() {
+  const halfW = W / 2;
+  const arrows = [
+    { tx: 'Thalamus ↔ GWS', ty: 'Central Relay', y: cy + 100 },
+    { tx: 'Integrated Info', ty: 'Broadcast Signal', y: cy + 120 }
+  ];
+  arrows.forEach(a => {
+    ctx.fillStyle = '#555';
+    ctx.font = '9px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(a.tx, halfW, a.y);
+    ctx.fillStyle = '#6af';
+    ctx.fillText('⟷', halfW, a.y + 15);
+    ctx.fillStyle = '#555';
+    ctx.fillText(a.ty, halfW, a.y + 30);
+  });
+}
+
+function drawAttentionMap() {
+  // Workspace center
+  const wsR = Math.min(W, H) * 0.15;
+  const pulse = Math.sin(t * 0.03) * 0.1 + 0.9;
+
+  // Heatmap grid
+  const gridN = 12;
+  const cellSize = wsR * 1.5;
+  const startX = cx - cellSize * gridN / 2;
+  const startY = cy - cellSize * gridN / 2;
+
+  for (let gy = 0; gy < gridN; gy++) {
+    for (let gx = 0; gx < gridN; gx++) {
+      const cell = attentionHeat[gy * gridN + gx];
+      if (!cell) continue;
+
+      cell.targetIntensity = Math.max(0, cell.targetIntensity - 0.02);
+
+      // Add noise to target
+      if (t % 10 === 0 && seeded() < 0.3) {
+        const dist = Math.sqrt((gx / gridN - 0.5) ** 2 + (gy / gridN - 0.5) ** 2);
+        cell.targetIntensity = Math.max(cell.targetIntensity, seeded() * 0.4 * (1 - dist * 2));
+      }
+
+      cell.intensity += (cell.targetIntensity - cell.intensity) * 0.1;
+      const i = cell.intensity;
+      if (i > 0.05) {
+        const r = Math.floor(100 * i);
+        const g = Math.floor(170 * i);
+        const b = Math.floor(255 * i);
+        ctx.fillStyle = `rgba(${r},${g},${b},${i * 0.6})`;
+        ctx.fillRect(startX + gx * cellSize / gridN, startY + gy * cellSize / gridN, cellSize / gridN + 1, cellSize / gridN + 1);
+      }
+    }
+  }
+
+  // GWS ring
+  ctx.strokeStyle = '#6af';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, wsR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  const wg = ctx.createRadialGradient(cx, cy, 0, cx, cy, wsR * pulse);
+  wg.addColorStop(0, '#6af20');
+  wg.addColorStop(1, '#6af00');
+  ctx.fillStyle = wg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, wsR * pulse, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Broadcasting particles
+  if (t % 15 === 0 && broadcastPulse > 0) {
+    for (let i = 0; i < 3; i++) {
+      const angle = seeded() * Math.PI * 2;
+      particles.push({
+        x: cx, y: cy,
+        vx: Math.cos(angle) * seededRange(2, 5),
+        vy: Math.sin(angle) * seededRange(2, 5),
+        color: '#6af',
+        size: seededRange(2, 4),
+        life: 60
+      });
+    }
+  }
+
+  // Draw particles
+  particles = particles.filter(p => {
+    p.x += p.vx;
+    p.y += p.vy;
+    p.life--;
+    if (p.life <= 0) return false;
+    const a = p.life / 60;
+    ctx.fillStyle = p.color + Math.floor(a * 255).toString(16).padStart(2, '0');
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+    return true;
+  });
+
+  // Task text
+  ctx.fillStyle = '#6af';
+  ctx.font = 'bold 10px monospace';
+  ctx.textAlign = 'center';
+  ctx.fillText('ATTENTION BROADCAST', cx, cy + 4);
+  ctx.fillStyle = '#555';
+  ctx.font = '8px monospace';
+  ctx.fillText('Workspace activation heatmap', cx, cy + 18);
+
+  // Right side: broadcast chain
+  const chainX = W * 0.75;
+  const chainY = cy;
+  ctx.fillStyle = '#444';
+  ctx.font = '9px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText('BROADCAST CHAIN', chainX, chainY - 80);
+
+  const steps = ['Input', 'Tokenize', 'Attention', 'GWT Win', 'Broadcast', 'Update'];
+  steps.forEach((s, i) => {
+    const sy = chainY - 60 + i * 25;
+    const active = i === Math.floor((t / 30)) % steps.length;
+    ctx.fillStyle = active ? '#6af' : '#333';
+    ctx.font = (active ? 'bold ' : '') + '10px monospace';
+    ctx.fillText('[' + (i + 1) + ']', chainX, sy);
+    ctx.fillText(s, chainX + 30, sy);
+    if (i < steps.length - 1) {
+      ctx.strokeStyle = '#333';
+      ctx.lineWidth = 0.5;
+      ctx.beginPath();
+      ctx.moveTo(chainX + 15, sy + 5);
+      ctx.lineTo(chainX + 15, sy + 20);
+      ctx.stroke();
+    }
+  });
+}
+
+// Touch handling
+let lastTouchX = 0;
+canvas.addEventListener('touchstart', (e) => {
+  lastTouchX = e.touches[0].clientX;
+});
+canvas.addEventListener('touchmove', (e) => {
+  const dx = e.touches[0].clientX - lastTouchX;
+  if (Math.abs(dx) > 50) {
+    switchMode((mode + (dx > 0 ? 1 : 3)) % 4);
+    lastTouchX = e.touches[0].clientX;
+  }
+});
+
+// Click to spawn particle in mode 0
+canvas.addEventListener('click', (e) => {
+  if (mode === 0) {
+    const mod = MODULES[seededInt(0, MODULES.length - 1)];
+    const angle = mod.angle;
+    particles.push({
+      x: cx + Math.cos(angle) * Math.min(W, H) * 0.35,
+      y: cy + Math.sin(angle) * Math.min(W, H) * 0.35,
+      vx: (cx - cx - Math.cos(angle) * Math.min(W, H) * 0.35) * 0.001,
+      vy: (cy - cy - Math.sin(angle) * Math.min(W, H) * 0.35) * 0.001,
+      color: mod.color,
+      module: mod.label,
+      strength: seededRange(0.3, 1.0),
+      size: seededRange(2, 5),
+      alive: true,
+      trail: []
+    });
+  }
+});
+
+ticker.textContent = '🧠 Global Workspace Theory Visualizer — Click canvas to inject signal';
+animate();
+</script>
+</body>
+</html>
